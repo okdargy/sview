@@ -81,6 +81,7 @@ dependencies {
     implementation(libs.androidx.material3)
     implementation(files("libs/spotify-app-remote-release-0.8.0.aar"))
     implementation(libs.gson)
+    implementation(libs.snakeyaml.engine)
     implementation(libs.androidx.palette)
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)

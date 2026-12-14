@@ -35,7 +35,7 @@ internal class PlaybackClock(private val scope: CoroutineScope) {
     }
 
     fun freeze() {
-        anchorMs = estimate()
+        anchorMs = livePositionMs()
         anchorTime = SystemClock.elapsedRealtime()
         positionMs = anchorMs
     }
@@ -50,7 +50,7 @@ internal class PlaybackClock(private val scope: CoroutineScope) {
         ticker = null
     }
 
-    private fun estimate(): Long {
+    fun livePositionMs(): Long {
         val elapsed = if (isPlaying) SystemClock.elapsedRealtime() - anchorTime else 0L
         return (anchorMs + elapsed).coerceAtMost(durationMs)
     }
@@ -59,7 +59,7 @@ internal class PlaybackClock(private val scope: CoroutineScope) {
         stopTicking()
         ticker = scope.launch(Dispatchers.Main) {
             while (true) {
-                positionMs = estimate()
+                positionMs = livePositionMs()
                 delay(TICK_MS)
             }
         }
