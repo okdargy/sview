@@ -79,7 +79,7 @@ dependencies {
     implementation(libs.androidx.ui.graphics)
     implementation(libs.androidx.ui.tooling.preview)
     implementation(libs.androidx.material3)
-    implementation(files("../spotify-app-remote-release-0.8.0.aar"))
+    implementation(files("libs/spotify-app-remote-release-0.8.0.aar"))
     implementation(libs.gson)
     implementation(libs.androidx.palette)
     testImplementation(libs.junit)

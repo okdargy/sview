@@ -16,34 +16,16 @@ val DefaultForeground = Color(0xFFF7F7F7)
 
 fun extractPaletteColors(bitmap: Bitmap): List<Color> {
     val palette = Palette.from(bitmap).clearFilters().generate()
-    val swatches = listOfNotNull(
-        palette.dominantSwatch,
-        palette.vibrantSwatch,
-        palette.darkVibrantSwatch,
-        palette.lightVibrantSwatch,
-        palette.mutedSwatch,
-        palette.darkMutedSwatch,
-        palette.lightMutedSwatch
-    ).distinctBy { it.rgb }
-        .sortedByDescending { it.population }
-
-    val picked = swatches.take(5).map { Color(it.rgb) }
-    return when {
-        picked.size >= 5 -> picked
-        picked.isNotEmpty() -> picked + DefaultBackgroundColors.take(5 - picked.size)
-        else -> DefaultBackgroundColors
-    }
+    val swatches = with(palette) {
+        listOfNotNull(
+            dominantSwatch, vibrantSwatch, darkVibrantSwatch, lightVibrantSwatch,
+            mutedSwatch, darkMutedSwatch, lightMutedSwatch
+        )
+    }.distinctBy { it.rgb }.sortedByDescending { it.population }
+    return (swatches.map { Color(it.rgb) } + DefaultBackgroundColors).take(5)
 }
 
 fun pickForeground(bgColors: List<Color>): Color {
-    val colors = bgColors.takeIf { it.isNotEmpty() } ?: DefaultBackgroundColors
-    val avgLum = colors.map { it.luminanceEstimate() }.average().toFloat()
-    return if (avgLum < 0.6f) Color(0xFFF7F7F7) else Color(0xFF0D0D0D)
-}
-
-fun Color.luminanceEstimate(): Float {
-    val r = red
-    val g = green
-    val b = blue
-    return (0.299f * r + 0.587f * g + 0.114f * b)
+    val avgLum = bgColors.take(3).map { 0.299f * it.red + 0.587f * it.green + 0.114f * it.blue }.average()
+    return if (avgLum < 0.6) DefaultForeground else Color(0xFF0D0D0D)
 }

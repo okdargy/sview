@@ -1,3 +1,8 @@
 <resources>
     <string name="app_name">sview</string>
+    <string name="spotify_reconnecting">Reconnecting to Spotify…</string>
+    <string name="spotify_not_logged_in">Open Spotify and log in, then return to sview.</string>
+    <string name="spotify_not_authorized">Spotify authorization is required. Reopen sview to authorize it.</string>
+    <string name="spotify_unsupported">Update the Spotify app before reconnecting.</string>
+    <string name="spotify_connection_failed">Could not connect to Spotify. Reopen sview to try again.</string>
 </resources>
