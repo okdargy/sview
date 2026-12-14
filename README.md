@@ -1,5 +1,5 @@
 <p align="center">
-	<img src=".github/readme/demo.webp" alt="sview demo: synced lyrics across five songs" width="600" style="border-radius:12px;" />
+	<img src=".github/readme/demo.avif" alt="sview demo" width="600" style="border-radius:12px;" />
 </p>
 
 <div class="header" align="center">
