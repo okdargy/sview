@@ -1,3 +1,5 @@
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -24,6 +26,7 @@ private const val SOFTNESS = 1.15f
 private const val CYCLE_MS = 30_000f
 private const val TIME_WRAP_MS = 1_500_000L
 private const val DOWNSCALE = 8
+private const val COLOR_TRANSITION_MS = 800
 
 private val blobs = listOf(
     floatArrayOf(1.00f, 0.55f, 0.65f, 0.55f, 0.05f, 0.05f),
@@ -33,17 +36,20 @@ private val blobs = listOf(
 
 @Composable
 fun AnimatedBlobBackground(colors: List<Color>, frameTimeMs: () -> Long) {
-    val c = (colors + DefaultBackgroundColors).take(3)
+    val animated = (colors + DefaultBackgroundColors).take(3).mapIndexed { i, color ->
+        animateColorAsState(color, tween(COLOR_TRANSITION_MS), label = "background$i")
+    }
     Spacer(
         Modifier.fillMaxSize().drawWithCache {
             val small = Size((size.width / DOWNSCALE).coerceAtLeast(1f), (size.height / DOWNSCALE).coerceAtLeast(1f))
             val bitmap = ImageBitmap(small.width.roundToInt(), small.height.roundToInt())
             val canvas = Canvas(bitmap)
             val offscreen = CanvasDrawScope()
-            val base = Brush.linearGradient(c, start = Offset.Zero, end = Offset(small.width, small.height))
             val fullSize = IntSize(size.width.roundToInt(), size.height.roundToInt())
             onDrawBehind {
                 val time = (frameTimeMs() % TIME_WRAP_MS) / CYCLE_MS
+                val c = animated.map { it.value }
+                val base = Brush.linearGradient(c, start = Offset.Zero, end = Offset(small.width, small.height))
                 offscreen.draw(this, layoutDirection, canvas, small) { drawBlobs(base, c, time) }
                 drawImage(bitmap, dstSize = fullSize, filterQuality = FilterQuality.Low)
             }

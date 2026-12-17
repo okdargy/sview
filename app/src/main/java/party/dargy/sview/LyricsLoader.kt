@@ -18,12 +18,14 @@ internal class LyricsLoader(private val scope: CoroutineScope) {
         private set
     var error: String? by mutableStateOf(null)
         private set
+    var credit: String? by mutableStateOf(null)
+        private set
 
     private var shownSignature: String? = null
     private var fetchSignature: String? = null
     private var job: Job? = null
-    private val cache = object : LinkedHashMap<String, List<LyricLine>>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<LyricLine>>) = size > 50
+    private val cache = object : LinkedHashMap<String, FetchedLyrics>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, FetchedLyrics>) = size > 50
     }
 
     fun load(isCurrent: () -> Boolean, title: String?, artist: String?, album: String?, durationMs: Long) {
@@ -47,7 +49,7 @@ internal class LyricsLoader(private val scope: CoroutineScope) {
         fetchSignature = signature
 
         job = scope.launch(Dispatchers.IO) {
-            val result = runCatching { fetchLyricsFromLrclib(safeTitle, artist.orEmpty(), album.orEmpty(), durationSec) }
+            val result = runCatching { fetchLyrics(safeTitle, artist.orEmpty(), album.orEmpty(), durationSec) }
             withContext(Dispatchers.Main) {
                 if (!isCurrent() || fetchSignature != signature) return@withContext
                 result.onSuccess { fetched ->
@@ -55,7 +57,7 @@ internal class LyricsLoader(private val scope: CoroutineScope) {
                     show(signature, fetched)
                 }.onFailure { e ->
                     Log.w("LyricsLoader", "Lyrics request failed", e)
-                    show(signature, emptyList())
+                    show(signature, FetchedLyrics(emptyList()))
                     error = e.message
                 }
                 job = null
@@ -71,8 +73,9 @@ internal class LyricsLoader(private val scope: CoroutineScope) {
         isLoading = false
     }
 
-    private fun show(signature: String, fetched: List<LyricLine>) {
-        lyrics = fetched.takeIf { it.isNotEmpty() }
+    private fun show(signature: String, fetched: FetchedLyrics) {
+        lyrics = fetched.lines.takeIf { it.isNotEmpty() }
+        credit = fetched.credit
         isLoading = false
         shownSignature = signature
         fetchSignature = null

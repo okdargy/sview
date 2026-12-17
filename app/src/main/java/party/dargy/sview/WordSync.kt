@@ -58,7 +58,7 @@ private fun toLyricLine(line: Map<*, *>): LyricLine? {
     return LyricLine(start, text, lyricWords, end)
 }
 
-private fun List<LyricLine>.withInstrumentalBreaks(): List<LyricLine> = flatMapIndexed { i, line ->
+internal fun List<LyricLine>.withInstrumentalBreaks(): List<LyricLine> = flatMapIndexed { i, line ->
     val next = getOrNull(i + 1) ?: return@flatMapIndexed listOf(line)
     if (next.timestampMs - line.endMs > INSTRUMENTAL_BREAK_MS) listOf(line, LyricLine(line.endMs, "")) else listOf(line)
 }

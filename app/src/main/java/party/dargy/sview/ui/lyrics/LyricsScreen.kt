@@ -3,6 +3,8 @@ package party.dargy.sview.ui.lyrics
 import AnimatedBlobBackground
 import android.graphics.Bitmap
 import android.os.SystemClock
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -33,16 +35,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -51,9 +57,14 @@ import kotlinx.coroutines.delay
 import party.dargy.sview.R
 
 private const val LAYOUT_ANIMATION_MS = 600
+private const val TRACK_TRANSITION_MS = 500
+private val LOADING = Any()
 private const val ANIMATION_FRAME_MS = 40L
 private val SidePadding = 48.dp
 private val ColumnGap = 48.dp
+private val MarqueeGap = 48.dp
+private const val MARQUEE_PAUSE_MS = 2000L
+private const val MARQUEE_DP_PER_SECOND = 30f
 
 @Composable
 fun LyricsScreen(
@@ -63,6 +74,7 @@ fun LyricsScreen(
     lyrics: List<LyricLine>?,
     isLoading: Boolean,
     errorMessage: String?,
+    lyricsCredit: String?,
     positionMs: () -> Long,
     livePositionMs: () -> Long,
     durationMs: Long,
@@ -71,6 +83,7 @@ fun LyricsScreen(
     backgroundColors: List<Color>,
     foregroundColor: Color
 ) {
+    val foreground by animateColorAsState(foregroundColor, tween(TRACK_TRANSITION_MS), label = "foreground")
     var centered by remember { mutableStateOf(!isLoading && lyrics.isNullOrEmpty()) }
     LaunchedEffect(isLoading, lyrics) {
         if (!isLoading) centered = lyrics.isNullOrEmpty()
@@ -91,10 +104,15 @@ fun LyricsScreen(
             tween(LAYOUT_ANIMATION_MS),
             label = "nowPlayingX"
         )
+        val infoWidth = animateDpAsState(
+            if (centered) maxWidth - SidePadding * 2 else columnWidth * 0.8f,
+            tween(LAYOUT_ANIMATION_MS),
+            label = "infoWidth"
+        )
         val lyricsAlpha by animateFloatAsState(if (centered) 0f else 1f, tween(LAYOUT_ANIMATION_MS), label = "lyricsAlpha")
 
         NowPlaying(
-            title, artist, cover, positionMs, durationMs, showPauseOverlay, backgroundColors, foregroundColor,
+            title, artist, cover, positionMs, durationMs, showPauseOverlay, backgroundColors, foreground, { infoWidth.value }, { frameTimeMs },
             Modifier.offset { IntOffset(nowPlayingX.roundToPx(), 0) }.width(columnWidth).fillMaxHeight()
         )
 
@@ -104,15 +122,20 @@ fun LyricsScreen(
                 .fillMaxHeight()
                 .graphicsLayer { alpha = lyricsAlpha }
         ) {
-            when {
-                isLoading -> CircularProgressIndicator(
-                    Modifier.align(Alignment.CenterStart).padding(16.dp),
-                    foregroundColor,
-                    trackColor = foregroundColor.copy(alpha = 0.22f)
-                )
-                !lyrics.isNullOrEmpty() -> SyncedLyrics(
-                    lyrics, positionMs, livePositionMs, { frameTimeMs }, durationMs, foregroundColor
-                )
+            val content: Any? = if (isLoading) LOADING else lyrics?.takeIf { it.isNotEmpty() }
+            Crossfade(content, animationSpec = tween(TRACK_TRANSITION_MS), label = "lyricsContent") { shown ->
+                Box(Modifier.fillMaxSize()) {
+                    when (shown) {
+                        LOADING -> CircularProgressIndicator(
+                            Modifier.align(Alignment.CenterStart).padding(16.dp),
+                            foreground,
+                            trackColor = foreground.copy(alpha = 0.22f)
+                        )
+                        is List<*> -> @Suppress("UNCHECKED_CAST") SyncedLyrics(
+                            shown as List<LyricLine>, lyricsCredit, positionMs, livePositionMs, { frameTimeMs }, durationMs, foreground
+                        )
+                    }
+                }
             }
         }
 
@@ -130,6 +153,8 @@ private fun NowPlaying(
     showPauseOverlay: Boolean,
     backgroundColors: List<Color>,
     foregroundColor: Color,
+    infoWidth: () -> Dp,
+    frameTimeMs: () -> Long,
     modifier: Modifier
 ) {
     Column(modifier, verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
@@ -142,17 +167,28 @@ private fun NowPlaying(
                 .background(Color.LightGray),
             contentAlignment = Alignment.Center
         ) {
-            cover?.let { Image(it.asImageBitmap(), "Cover art", Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+            Crossfade(cover, animationSpec = tween(TRACK_TRANSITION_MS), label = "cover") { shown ->
+                shown?.let { Image(it.asImageBitmap(), "Cover art", Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+            }
             if (showPauseOverlay) {
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f)))
                 Image(painterResource(R.drawable.pause_24px), "Paused", Modifier.fillMaxWidth(0.32f))
             }
         }
 
+        // Width is read in the layout phase so the animation skips recomposition; may overhang the cover column.
+        val info = Modifier.layout { measurable, constraints ->
+            val line = measurable.measure(Constraints(maxWidth = infoWidth().roundToPx()))
+            layout(constraints.maxWidth, line.height) { line.place((constraints.maxWidth - line.width) / 2, 0) }
+        }
         Column(Modifier.fillMaxWidth(0.8f)) {
             PlaybackProgress(positionMs, durationMs, foregroundColor)
-            InfoLine(title.ifBlank { "Unknown title" }, 24.sp, FontWeight.Bold, foregroundColor, Modifier.padding(top = 8.dp, bottom = 2.dp))
-            InfoLine(artist.ifBlank { "Unknown artist" }, 20.sp, FontWeight.Normal, foregroundColor.copy(alpha = 0.86f))
+            Crossfade(title to artist, animationSpec = tween(TRACK_TRANSITION_MS), label = "trackInfo") { (shownTitle, shownArtist) ->
+                Column {
+                    InfoLine(shownTitle.ifBlank { "Unknown title" }, 24.sp, FontWeight.Bold, foregroundColor, frameTimeMs, info.padding(top = 8.dp, bottom = 2.dp))
+                    InfoLine(shownArtist.ifBlank { "Unknown artist" }, 20.sp, FontWeight.Normal, foregroundColor.copy(alpha = 0.86f), frameTimeMs, info)
+                }
+            }
         }
     }
 }
@@ -180,16 +216,35 @@ private fun Notice(text: String, modifier: Modifier) {
 }
 
 @Composable
-private fun InfoLine(text: String, size: TextUnit, weight: FontWeight, color: Color, modifier: Modifier = Modifier) {
+private fun InfoLine(text: String, size: TextUnit, weight: FontWeight, color: Color, frameTimeMs: () -> Long, modifier: Modifier) {
+    val startMs = remember(text) { SystemClock.uptimeMillis() }
     Text(
         text,
-        modifier.fillMaxWidth(),
+        modifier.marquee { frameTimeMs() - startMs },
         color,
         size,
         fontWeight = weight,
-        textAlign = TextAlign.Center,
-        overflow = TextOverflow.Clip,
         softWrap = false,
         maxLines = 1
     )
+}
+
+// Driven by the shared 25 fps clock; basicMarquee redraws at 60 fps and doubled CPU on the Echo.
+private fun Modifier.marquee(elapsedMs: () -> Long): Modifier {
+    var visibleWidth = 0
+    return clipToBounds()
+        .layout { measurable, constraints ->
+            val text = measurable.measure(constraints.copy(maxWidth = Constraints.Infinity))
+            visibleWidth = text.width.coerceAtMost(constraints.maxWidth)
+            layout(visibleWidth, text.height) { text.place(0, 0) }
+        }
+        .drawWithContent {
+            if (size.width <= visibleWidth) return@drawWithContent drawContent()
+            val period = size.width + MarqueeGap.toPx()
+            val pxPerMs = MARQUEE_DP_PER_SECOND.dp.toPx() / 1000f
+            val cycleMs = (period / pxPerMs).toLong() + MARQUEE_PAUSE_MS
+            val x = ((elapsedMs() % cycleMs) - MARQUEE_PAUSE_MS).coerceAtLeast(0L) * pxPerMs
+            translate(-x) { this@drawWithContent.drawContent() }
+            translate(period - x) { this@drawWithContent.drawContent() }
+        }
 }

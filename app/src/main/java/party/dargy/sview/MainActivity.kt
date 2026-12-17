@@ -6,10 +6,12 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -69,6 +71,10 @@ class MainActivity : ComponentActivity() {
         hideSystemBars()
         setContent {
             SviewTheme {
+                // Window keep-screen-on holds a bright wake lock: undims on resume, lets the system dim again on pause.
+                val view = LocalView.current
+                val playing = clock.isPlaying
+                SideEffect { view.keepScreenOn = playing }
                 val track = trackInfo
                 LyricsScreen(
                     title = track.title,
@@ -77,6 +83,7 @@ class MainActivity : ComponentActivity() {
                     lyrics = lyricsLoader.lyrics,
                     isLoading = lyricsLoader.isLoading,
                     errorMessage = lyricsLoader.error,
+                    lyricsCredit = lyricsLoader.credit,
                     positionMs = { clock.positionMs },
                     livePositionMs = clock::livePositionMs,
                     durationMs = clock.durationMs,
@@ -293,8 +300,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showCover(title: String?, artist: String?, cover: Bitmap?, colors: List<Color>?) {
-        backgroundColors = colors ?: DefaultBackgroundColors
-        foregroundColor = colors?.let(::pickForeground) ?: DefaultForeground
+        val (background, foreground) = colors?.let(::readableColors) ?: (DefaultBackgroundColors to DefaultForeground)
+        backgroundColors = background
+        foregroundColor = foreground
         trackInfo = TrackInfo(title.orEmpty(), artist.orEmpty(), cover)
     }
 

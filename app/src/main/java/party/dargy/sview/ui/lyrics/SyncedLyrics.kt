@@ -4,11 +4,15 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -18,6 +22,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -28,6 +33,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -41,7 +47,9 @@ data class LyricLine(
     val timestampMs: Int,
     val text: String,
     val words: List<LyricWord> = emptyList(),
-    val endMs: Int = timestampMs
+    val endMs: Int = timestampMs,
+    val background: Boolean = false,
+    val secondVoice: Boolean = false
 )
 
 private data class RenderLine(val line: LyricLine, val showNote: Boolean, val selectable: Boolean)
@@ -77,12 +85,14 @@ private fun parseTimestampMs(raw: String): Int? {
 @Composable
 fun SyncedLyrics(
     lyrics: List<LyricLine>,
+    credit: String?,
     positionMs: () -> Long,
     livePositionMs: () -> Long,
     frameTimeMs: () -> Long,
     durationMs: Long,
     color: Color
 ) {
+    if (lyrics.all { it.timestampMs == Int.MAX_VALUE }) return PlainLyrics(lyrics, credit, livePositionMs, frameTimeMs, durationMs, color)
     val renderLines = remember(lyrics) {
         lyrics.mapIndexed { index, line ->
             val gap = lyrics.getOrNull(index + 1)?.let { it.timestampMs - line.timestampMs } ?: 0
@@ -115,7 +125,7 @@ fun SyncedLyrics(
                 tween(durationMillis = 200),
                 label = "lyricAlpha"
             )
-            val modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+            val modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp)
             if (isActive && renderLine.line.words.isNotEmpty()) {
                 SweepText(renderLine.line, livePositionMs, frameTimeMs, color, modifier)
             } else {
@@ -123,12 +133,39 @@ fun SyncedLyrics(
                     text = if (renderLine.showNote) "♪" else renderLine.line.text,
                     modifier = modifier,
                     color = color.copy(alpha = alpha),
-                    fontSize = 22.sp,
+                    fontSize = renderLine.line.fontSize,
                     fontWeight = FontWeight.Bold,
+                    textAlign = renderLine.line.textAlign,
                     fontStyle = if (renderLine.line.text.isBlank()) FontStyle.Italic else FontStyle.Normal
                 )
             }
         }
+        credit?.let { item { Credit(it, color) } }
+    }
+}
+
+@Composable
+private fun Credit(source: String, color: Color) {
+    Text("Lyrics from $source", Modifier.padding(horizontal = 4.dp, vertical = 6.dp), color.copy(alpha = 0.45f), 14.sp, fontWeight = FontWeight.Bold)
+}
+
+// Unsynced lyrics scroll through at the song's pace so they keep roughly in step instead of sitting still.
+@Composable
+private fun PlainLyrics(lyrics: List<LyricLine>, credit: String?, livePositionMs: () -> Long, frameTimeMs: () -> Long, durationMs: Long, color: Color) {
+    val scrollState = rememberScrollState()
+    LaunchedEffect(scrollState, durationMs) {
+        snapshotFlow { frameTimeMs(); livePositionMs() }.collect { position ->
+            scrollState.scrollTo((scrollState.maxValue * position.toFloat() / durationMs.coerceAtLeast(1L)).toInt())
+        }
+    }
+    Column(
+        Modifier.fillMaxSize().verticalScroll(scrollState, enabled = false).padding(top = 24.dp, bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        lyrics.forEach {
+            Text(it.text, Modifier.padding(horizontal = 4.dp, vertical = 6.dp), color, 22.sp, fontWeight = FontWeight.Bold)
+        }
+        credit?.let { Credit(it, color) }
     }
 }
 
@@ -155,14 +192,16 @@ private fun SweepText(
     Box(modifier) {
         Text(
             line.text,
+            Modifier.fillMaxWidth(),
             color = color.copy(alpha = SWEEP_DIM_ALPHA),
-            fontSize = 22.sp,
+            fontSize = line.fontSize,
             fontWeight = FontWeight.Bold,
+            textAlign = line.textAlign,
             onTextLayout = { layout = it }
         )
         Text(
             line.text,
-            Modifier.drawWithContent {
+            Modifier.fillMaxWidth().drawWithContent {
                 val textLayout = layout ?: return@drawWithContent
                 if (frameTimeMs() < 0) return@drawWithContent
                 clipPath(sungArea(textLayout, sweepOffset(line, livePositionMs()))) {
@@ -170,11 +209,17 @@ private fun SweepText(
                 }
             },
             color = color,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Bold
+            fontSize = line.fontSize,
+            fontWeight = FontWeight.Bold,
+            textAlign = line.textAlign
         )
     }
 }
+
+private val LyricLine.fontSize get() = if (background) 17.sp else 22.sp
+
+// Duet partners sit on the opposite side, like Apple Music.
+private val LyricLine.textAlign get() = if (secondVoice) TextAlign.End else TextAlign.Start
 
 internal fun sweepOffset(line: LyricLine, positionMs: Long): Float {
     var charStart = 0

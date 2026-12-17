@@ -1,5 +1,12 @@
 package party.dargy.sview
 
+import android.os.SystemClock
+import android.util.Log
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -10,11 +17,36 @@ import org.json.JSONObject
 import party.dargy.sview.ui.lyrics.LyricLine
 import party.dargy.sview.ui.lyrics.parseLrc
 
-private const val SAME_RECORDING_MAX_DURATION_DIFF_SEC = 3.0
+internal const val SAME_RECORDING_MAX_DURATION_DIFF_SEC = 3.0
 private const val NO_WORD_SYNC_PENALTY_SEC = 5.0
 private const val MAX_WORD_SYNC_CANDIDATES = 3
+private const val USER_AGENT = "sview/1.0 (+https://github.com/okdargy/sview)"
 
-fun fetchLyricsFromLrclib(trackName: String, artistName: String, albumName: String, durationSeconds: Int): List<LyricLine> {
+data class FetchedLyrics(val lines: List<LyricLine>, val credit: String? = null)
+
+// Detached so a winning source can return without waiting for slower ones; blocking HTTP can't be cancelled anyway.
+private val sourceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+// Each HTTPS request costs seconds on the Echo, so all sources run at once and the first non-empty one by priority wins.
+suspend fun fetchLyrics(trackName: String, artistName: String, albumName: String, durationSeconds: Int): FetchedLyrics {
+    val ttmlSources = listOf(
+        "lrc.red" to sourceScope.async { timed("lrc.red") { fetchLyricsFromLrcRed(trackName, artistName, durationSeconds) } },
+        "Unison" to sourceScope.async { timed("Unison") { fetchLyricsFromUnison(trackName, artistName, durationSeconds) } }
+    )
+    val lrclib = sourceScope.async { timed("LRCLIB") { fetchLyricsFromLrclib(trackName, artistName, albumName, durationSeconds) } }
+    for ((name, source) in ttmlSources) {
+        val lines = runCatching { source.await() }.onFailure { if (it !is CancellationException) Log.w("LyricsService", "$name request failed", it) }.getOrNull()
+        if (!lines.isNullOrEmpty()) return FetchedLyrics(lines, name)
+    }
+    return FetchedLyrics(lrclib.await())
+}
+
+private inline fun <T : List<*>?> timed(source: String, fetch: () -> T): T {
+    val started = SystemClock.elapsedRealtime()
+    return fetch().also { Log.i("LyricsService", "$source: ${it?.size ?: 0} lines in ${SystemClock.elapsedRealtime() - started} ms") }
+}
+
+private fun fetchLyricsFromLrclib(trackName: String, artistName: String, albumName: String, durationSeconds: Int): List<LyricLine> {
     val title = "track_name=${trackName.urlEncode()}"
     val track = "$title&artist_name=${artistName.urlEncode()}"
     val exact = lrclibGet("get", "$track&album_name=${albumName.urlEncode()}&duration=$durationSeconds")?.let(::JSONObject)
@@ -64,7 +96,7 @@ private fun JSONObject.hasTitle(trackName: String): Boolean =
 private fun JSONObject.containsTitle(trackName: String): Boolean =
     lettersAndDigits(text("trackName")).contains(lettersAndDigits(trackName))
 
-private fun lettersAndDigits(text: String): String = text.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), "")
+internal fun lettersAndDigits(text: String): String = text.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), "")
 
 private fun JSONObject.isSameLength(durationSeconds: Int): Boolean =
     abs(optDouble("duration", 0.0) - durationSeconds) <= SAME_RECORDING_MAX_DURATION_DIFF_SEC
@@ -77,7 +109,7 @@ private fun JSONObject.sharesArtistWith(artistName: String): Boolean =
 
 private val ignoredArtistWords = setOf("the", "and", "feat", "ft", "featuring", "with", "x")
 
-private fun artistWords(artist: String): Set<String> =
+internal fun artistWords(artist: String): Set<String> =
     artist.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length > 1 && it !in ignoredArtistWords }.toSet()
 
 private fun JSONObject.searchScore(wantedTitle: String, wantedSec: Int): Double {
@@ -103,12 +135,14 @@ private fun JSONObject.toLyricLines(): List<LyricLine> {
     return text("plainLyrics").lines().filter { it.isNotBlank() }.map { LyricLine(timestampMs = Int.MAX_VALUE, text = it) }
 }
 
-private fun lrclibGet(path: String, query: String): String? {
-    val connection = URL("https://lrclib.net/api/$path?$query").openConnection() as HttpURLConnection
+private fun lrclibGet(path: String, query: String): String? = httpGet("https://lrclib.net/api/$path?$query")
+
+internal fun httpGet(url: String): String? {
+    val connection = URL(url).openConnection() as HttpURLConnection
     try {
         connection.connectTimeout = 12_000
         connection.readTimeout = 12_000
-        connection.setRequestProperty("User-Agent", "sview-demo/0.1")
+        connection.setRequestProperty("User-Agent", USER_AGENT)
         val code = connection.responseCode
         if (code !in 200..299) {
             connection.errorStream?.close()
@@ -123,4 +157,4 @@ private fun lrclibGet(path: String, query: String): String? {
 
 private fun JSONObject.text(key: String): String = if (isNull(key)) "" else optString(key)
 
-private fun String.urlEncode(): String = URLEncoder.encode(this, StandardCharsets.UTF_8.toString())
+internal fun String.urlEncode(): String = URLEncoder.encode(this, StandardCharsets.UTF_8.toString())
