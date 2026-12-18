@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
     private val clock = PlaybackClock(lifecycleScope)
     private val lyricsLoader = LyricsLoader(lifecycleScope)
     private var pcActive by mutableStateOf(false)
+    private var pcPausedReportMs: Long? = null
     private val pcBridge = PcBridge(lifecycleScope, ::applyPcState, onDisconnect = { if (pcActive) onPcLost() })
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -311,12 +312,19 @@ class MainActivity : ComponentActivity() {
             if (pcActive) onPcLost()
             return
         }
+        val sameTrack = pcActive && state.title == trackInfo.title && state.artist.orEmpty() == trackInfo.artist
         if (!pcActive) {
             pcActive = true
             cancelArtwork()
         }
         val durationMs = if (state.durationMs > 0) state.durationMs + PC_DURATION_SHORTFALL_MS else 0L
-        clock.set(state.positionMs, receivedAt, state.playing, durationMs)
+        // Windows reports a stale position when paused, so keep our own estimate; a changed report while paused is a seek.
+        if (sameTrack && !state.playing && (clock.isPlaying || state.positionMs == pcPausedReportMs)) {
+            clock.pause()
+        } else {
+            clock.set(state.positionMs, receivedAt, state.playing, durationMs)
+        }
+        pcPausedReportMs = if (state.playing) null else state.positionMs
         if (state.hasArt) {
             showCover(state.title, state.artist, cover, colors)
         } else {
