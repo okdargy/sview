@@ -60,6 +60,9 @@ private const val LAYOUT_ANIMATION_MS = 600
 private const val TRACK_TRANSITION_MS = 500
 private val LOADING = Any()
 private const val ANIMATION_FRAME_MS = 40L
+private const val PAUSE_OVERLAY_MS = 250
+private const val BACKGROUND_EASE_MS = 1_000
+private const val PAUSED_LYRICS_ALPHA = 0.4f
 private val SidePadding = 48.dp
 private val ColumnGap = 48.dp
 private val MarqueeGap = 48.dp
@@ -89,15 +92,22 @@ fun LyricsScreen(
         if (!isLoading) centered = lyrics.isNullOrEmpty()
     }
     var frameTimeMs by remember { mutableLongStateOf(0L) }
+    // Background has its own clock that eases to a stop while paused and resumes where it left off.
+    val backgroundSpeed by animateFloatAsState(if (showPauseOverlay) 0f else 1f, tween(BACKGROUND_EASE_MS), label = "backgroundSpeed")
+    var backgroundTimeMs by remember { mutableLongStateOf(SystemClock.uptimeMillis()) }
     LaunchedEffect(Unit) {
+        var last = SystemClock.uptimeMillis()
         while (true) {
-            frameTimeMs = SystemClock.uptimeMillis()
+            val now = SystemClock.uptimeMillis()
+            frameTimeMs = now
+            backgroundTimeMs += ((now - last) * backgroundSpeed).toLong()
+            last = now
             delay(ANIMATION_FRAME_MS)
         }
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        AnimatedBlobBackground(backgroundColors) { frameTimeMs }
+        AnimatedBlobBackground(backgroundColors) { backgroundTimeMs }
         val columnWidth = (maxWidth - SidePadding * 2 - ColumnGap) / 2
         val nowPlayingX by animateDpAsState(
             if (centered) (maxWidth - columnWidth) / 2 else SidePadding,
@@ -110,6 +120,7 @@ fun LyricsScreen(
             label = "infoWidth"
         )
         val lyricsAlpha by animateFloatAsState(if (centered) 0f else 1f, tween(LAYOUT_ANIMATION_MS), label = "lyricsAlpha")
+        val lyricsDim by animateFloatAsState(if (showPauseOverlay) PAUSED_LYRICS_ALPHA else 1f, tween(PAUSE_OVERLAY_MS), label = "lyricsDim")
 
         NowPlaying(
             title, artist, cover, positionMs, durationMs, showPauseOverlay, backgroundColors, foreground, { infoWidth.value }, { frameTimeMs },
@@ -120,7 +131,7 @@ fun LyricsScreen(
             Modifier.offset { IntOffset((SidePadding + columnWidth + ColumnGap * (2 - lyricsAlpha)).roundToPx(), 0) }
                 .width(columnWidth)
                 .fillMaxHeight()
-                .graphicsLayer { alpha = lyricsAlpha }
+                .graphicsLayer { alpha = lyricsAlpha * lyricsDim }
         ) {
             val content: Any? = if (isLoading) LOADING else lyrics?.takeIf { it.isNotEmpty() }
             Crossfade(content, animationSpec = tween(TRACK_TRANSITION_MS), label = "lyricsContent") { shown ->
@@ -170,9 +181,17 @@ private fun NowPlaying(
             Crossfade(cover, animationSpec = tween(TRACK_TRANSITION_MS), label = "cover") { shown ->
                 shown?.let { Image(it.asImageBitmap(), "Cover art", Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
             }
-            if (showPauseOverlay) {
-                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f)))
-                Image(painterResource(R.drawable.pause_24px), "Paused", Modifier.fillMaxWidth(0.32f))
+            val pause by animateFloatAsState(if (showPauseOverlay) 1f else 0f, tween(PAUSE_OVERLAY_MS), label = "pauseOverlay")
+            if (pause > 0f) {
+                Box(Modifier.fillMaxSize().graphicsLayer { alpha = pause }.background(Color.Black.copy(alpha = 0.28f)))
+                Image(
+                    painterResource(R.drawable.pause_24px), "Paused",
+                    Modifier.fillMaxWidth(0.32f).graphicsLayer {
+                        alpha = pause
+                        scaleX = 0.6f + 0.4f * pause
+                        scaleY = scaleX
+                    }
+                )
             }
         }
 
