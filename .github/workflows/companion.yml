@@ -1,0 +1,46 @@
+name: Companion EXE
+
+on:
+  workflow_dispatch:
+  push:
+    tags: [ "v*" ]
+    branches: [ main, master ]
+    paths:
+      - 'companion/**'
+      - '.github/workflows/companion.yml'
+  pull_request:
+    paths:
+      - 'companion/**'
+      - '.github/workflows/companion.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Publish single-file EXE
+        run: dotnet publish companion/sview-companion.csproj -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o out
+
+      - name: Upload EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: sview-companion
+          path: out/sview-companion.exe
+
+      - name: Attach to GitHub Release (tags only)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v1
+        with:
+          files: out/sview-companion.exe
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

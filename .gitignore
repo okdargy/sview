@@ -31,3 +31,9 @@ google-services.json
 
 # Android Profiling
 *.hprof
+
+# Companion
+companion/bin/
+companion/obj/
+.vs/
+*.user

@@ -8,10 +8,12 @@ on:
     paths-ignore:
       - '**/*.md'
       - '**/*.MD'
+      - 'companion/**'
   pull_request:
     paths-ignore:
       - '**/*.md'
       - '**/*.MD'
+      - 'companion/**'
 
 permissions:
   contents: write
