@@ -14,8 +14,12 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import kotlin.math.PI
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -41,32 +45,36 @@ fun AnimatedBlobBackground(colors: List<Color>, frameTimeMs: () -> Long) {
     }
     Spacer(
         Modifier.fillMaxSize().drawWithCache {
-            val small = Size((size.width / DOWNSCALE).coerceAtLeast(1f), (size.height / DOWNSCALE).coerceAtLeast(1f))
-            val bitmap = ImageBitmap(small.width.roundToInt(), small.height.roundToInt())
-            val canvas = Canvas(bitmap)
-            val offscreen = CanvasDrawScope()
+            val c = animated.map { it.value }
+            val base = rasterize(Size(size.width / DOWNSCALE, size.height / DOWNSCALE)) {
+                drawRect(Brush.linearGradient(c, start = Offset.Zero, end = Offset(size.width, size.height)))
+            }
             val fullSize = IntSize(size.width.roundToInt(), size.height.roundToInt())
+            val radii = blobs.map { size.minDimension * it[1] * SOFTNESS }
+            val sprites = radii.mapIndexed { i, r ->
+                val small = r / DOWNSCALE
+                rasterize(Size(2 * small, 2 * small)) {
+                    drawRect(Brush.radialGradient(listOf(c[i].copy(alpha = BLOB_ALPHA), Color.Transparent), center, small))
+                }
+            }
             onDrawBehind {
                 val time = (frameTimeMs() % TIME_WRAP_MS) / CYCLE_MS
-                val c = animated.map { it.value }
-                val base = Brush.linearGradient(c, start = Offset.Zero, end = Offset(small.width, small.height))
-                offscreen.draw(this, layoutDirection, canvas, small) { drawBlobs(base, c, time) }
-                drawImage(bitmap, dstSize = fullSize, filterQuality = FilterQuality.Low)
+                drawImage(base, dstSize = fullSize, filterQuality = FilterQuality.Low)
+                blobs.forEachIndexed { i, blob ->
+                    val a = (time * blob[0] * 2 * PI).toFloat()
+                    val r = radii[i]
+                    val x = size.width * (blob[4] + blob[2] * (0.5f + 0.5f * cos(a))) - r
+                    val y = size.height * (blob[5] + blob[3] * (0.5f + 0.5f * sin(a))) - r
+                    val d = (2 * r).roundToInt()
+                    drawImage(sprites[i], dstOffset = IntOffset(x.roundToInt(), y.roundToInt()), dstSize = IntSize(d, d), filterQuality = FilterQuality.Low)
+                }
             }
         }
     )
 }
 
-private fun DrawScope.drawBlobs(base: Brush, c: List<Color>, time: Float) {
-    drawRect(base)
-    blobs.forEachIndexed { i, (speed, radius, ax, ay) ->
-        val a = (time * speed * 2 * PI).toFloat()
-        val center = Offset(
-            size.width * (blobs[i][4] + ax * (0.5f + 0.5f * cos(a))),
-            size.height * (blobs[i][5] + ay * (0.5f + 0.5f * sin(a)))
-        )
-        val r = size.minDimension * radius * SOFTNESS
-        val brush = Brush.radialGradient(listOf(c[i].copy(alpha = BLOB_ALPHA), Color.Transparent), center, r)
-        drawRect(brush, topLeft = Offset(center.x - r, center.y - r), size = Size(2 * r, 2 * r))
-    }
+private fun Density.rasterize(size: Size, block: DrawScope.() -> Unit): ImageBitmap {
+    val bitmap = ImageBitmap(ceil(size.width).toInt().coerceAtLeast(1), ceil(size.height).toInt().coerceAtLeast(1))
+    CanvasDrawScope().draw(this, LayoutDirection.Ltr, Canvas(bitmap), size, block)
+    return bitmap
 }
