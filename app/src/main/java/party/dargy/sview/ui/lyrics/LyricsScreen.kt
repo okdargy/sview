@@ -38,9 +38,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -66,6 +73,7 @@ private const val PAUSED_LYRICS_ALPHA = 0.4f
 private val SidePadding = 48.dp
 private val ColumnGap = 48.dp
 private val MarqueeGap = 48.dp
+private val MarqueeFade = 24.dp
 private const val MARQUEE_PAUSE_MS = 2000L
 private const val MARQUEE_DP_PER_SECOND = 30f
 
@@ -251,6 +259,7 @@ private fun InfoLine(text: String, size: TextUnit, weight: FontWeight, color: Co
 // Driven by the shared 25 fps clock; basicMarquee redraws at 60 fps and doubled CPU on the Echo.
 private fun Modifier.marquee(elapsedMs: () -> Long): Modifier {
     var visibleWidth = 0
+    val layerPaint = Paint()
     return clipToBounds()
         .layout { measurable, constraints ->
             val text = measurable.measure(constraints.copy(maxWidth = Constraints.Infinity))
@@ -263,7 +272,28 @@ private fun Modifier.marquee(elapsedMs: () -> Long): Modifier {
             val pxPerMs = MARQUEE_DP_PER_SECOND.dp.toPx() / 1000f
             val cycleMs = (period / pxPerMs).toLong() + MARQUEE_PAUSE_MS
             val x = ((elapsedMs() % cycleMs) - MARQUEE_PAUSE_MS).coerceAtLeast(0L) * pxPerMs
+            
+            val fade = MarqueeFade.toPx()
+            val right = visibleWidth.toFloat()
+            drawIntoCanvas { it.saveLayer(Rect(0f, 0f, right, size.height), layerPaint) }
+
             translate(-x) { this@drawWithContent.drawContent() }
             translate(period - x) { this@drawWithContent.drawContent() }
+
+            val leftStrength = minOf(x, period - x, fade) / fade
+            if (leftStrength > 0f) {
+                drawRect(
+                    Brush.horizontalGradient(listOf(Color.Black.copy(alpha = leftStrength), Color.Transparent), 0f, fade),
+                    size = Size(fade, size.height),
+                    blendMode = BlendMode.DstOut
+                )
+            }
+            drawRect(
+                Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), right - fade, right),
+                Offset(right - fade, 0f),
+                Size(fade, size.height),
+                blendMode = BlendMode.DstOut
+            )
+            drawIntoCanvas { it.restore() }
         }
 }
