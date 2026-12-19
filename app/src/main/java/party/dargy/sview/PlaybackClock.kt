@@ -60,7 +60,7 @@ internal class PlaybackClock(private val scope: CoroutineScope) {
         ticker = scope.launch(Dispatchers.Main) {
             while (true) {
                 positionMs = livePositionMs()
-                delay(TICK_MS)
+                delay(TICK_MS - SystemClock.uptimeMillis() % TICK_MS)
             }
         }
     }

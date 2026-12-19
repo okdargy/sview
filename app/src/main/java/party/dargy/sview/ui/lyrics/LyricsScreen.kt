@@ -102,7 +102,7 @@ fun LyricsScreen(
             frameTimeMs = now
             backgroundTimeMs += ((now - last) * backgroundSpeed).toLong()
             last = now
-            delay(ANIMATION_FRAME_MS)
+            delay(ANIMATION_FRAME_MS - SystemClock.uptimeMillis() % ANIMATION_FRAME_MS)
         }
     }
 
